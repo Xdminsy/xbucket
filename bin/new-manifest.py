@@ -16,6 +16,38 @@ from pathlib import Path
 USER_AGENT = "xbucket-new-manifest"
 
 
+def is_interactive():
+    return sys.stdout.isatty()
+
+
+def human_size(value):
+    if value is None:
+        return "unknown size"
+
+    size = float(value)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if size < 1024 or unit == "GiB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} {unit}"
+        size /= 1024
+
+
+def render_progress(done, total):
+    if not is_interactive():
+        return
+
+    if total:
+        width = 28
+        ratio = min(done / total, 1)
+        filled = int(width * ratio)
+        bar = "#" * filled + "-" * (width - filled)
+        percent = int(ratio * 100)
+        message = f"\r[{bar}] {percent:3d}% {human_size(done)} / {human_size(total)}"
+    else:
+        message = f"\rDownloaded {human_size(done)}"
+
+    print(message, end="", flush=True)
+
+
 def github_api(url):
     req = urllib.request.Request(
         url,
@@ -143,6 +175,12 @@ def autoupdate_url(download_url, tag, version):
     return result
 
 
+def asset_sha256(asset):
+    digest = asset.get("digest") or ""
+    match = re.fullmatch(r"sha256:([0-9a-fA-F]{64})", digest)
+    return match.group(1).lower() if match else None
+
+
 def inspect_zip(path):
     try:
         with zipfile.ZipFile(path) as archive:
@@ -153,12 +191,13 @@ def inspect_zip(path):
     if not names:
         return None, None
 
+    root_files = [name for name in names if "/" not in name]
     top_dirs = {
         name.split("/", 1)[0]
         for name in names
         if "/" in name and name.split("/", 1)[0]
     }
-    extract_dir = top_dirs.pop() if len(top_dirs) == 1 else None
+    extract_dir = None if root_files else (top_dirs.pop() if len(top_dirs) == 1 else None)
 
     exe_names = [name for name in names if name.lower().endswith(".exe")]
     top_level_exes = [
@@ -190,14 +229,27 @@ def download_and_hash(url, asset_name):
         saw_inno = False
 
         with urllib.request.urlopen(req) as resp, open(temp_path, "wb") as out:
+            total_header = resp.headers.get("Content-Length")
+            total = int(total_header) if total_header and total_header.isdigit() else None
+            downloaded = 0
+
+            if is_interactive():
+                print(f"Downloading {asset_name} ({human_size(total)})")
+
             while True:
                 chunk = resp.read(1024 * 1024)
                 if not chunk:
                     break
+                downloaded += len(chunk)
                 digest.update(chunk)
                 if b"Inno Setup" in chunk:
                     saw_inno = True
                 out.write(chunk)
+                render_progress(downloaded, total)
+
+            if is_interactive():
+                render_progress(downloaded, total)
+                print()
 
         extract_dir = None
         exe_name = None
@@ -230,6 +282,9 @@ def choose_entrypoint(args, default_exe, default_shortcut, auto_shortcut=False):
 
     if auto_shortcut:
         return None, default_exe, default_shortcut
+
+    if not sys.stdin.isatty():
+        return None, None, None
 
     print("Entrypoint was not specified.")
     print("[1] GUI shortcut")
@@ -284,7 +339,13 @@ def build_manifest(args):
 
     version = version_from_tag(release.get("tag_name"))
     download_url = asset["browser_download_url"]
+    expected_hash = asset_sha256(asset)
     hash_value, saw_inno, extract_dir, inspected_exe = download_and_hash(download_url, asset["name"])
+    if expected_hash and hash_value != expected_hash:
+        raise SystemExit(
+            f"Downloaded SHA256 does not match GitHub asset digest: {hash_value} != {expected_hash}"
+        )
+    hash_value = expected_hash or hash_value
     default_exe = inspected_exe or guessed_exe_name(asset["name"], name)
     default_shortcut = repo.get("name") or name
     bin_name, exe_name, shortcut_name = choose_entrypoint(
@@ -299,7 +360,9 @@ def build_manifest(args):
     if not license_id or license_id == "NOASSERTION":
         license_id = "Unknown"
 
-    description = args.description or repo.get("description") or input("Description: ").strip()
+    description = args.description or repo.get("description")
+    if not description:
+        description = input("Description: ").strip() if sys.stdin.isatty() else repo_info["repo"]
 
     manifest = {
         "version": version,
