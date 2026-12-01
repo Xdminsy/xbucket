@@ -1,0 +1,26 @@
+{
+    "version": "4.6.2",
+    "description": "The only downloader you need. 下载器的集大成者。",
+    "homepage": "https://github.com/XiaoYouChR/Ghost-Downloader-3",
+    "license": "GPL-3.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/download/v4.6.2/Ghost-Downloader-v4.6.2-Windows-x86_64.zip",
+            "hash": "216479d46c85525a4a4d0ab1643370ca05446be7076c23e21b07f97a52450466"
+        }
+    },
+    "shortcuts": [
+        [
+            "Ghost-Downloader-3.exe",
+            "Ghost-Downloader-3"
+        ]
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/download/v$version/Ghost-Downloader-v$version-Windows-x86_64.zip"
+            }
+        }
+    }
+}
